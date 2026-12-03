@@ -1,0 +1,69 @@
+-- | 'Control.Monad.Trans.Except': the exception monad and transformer.
+module ExceptSuite (exceptSuite) where
+
+import Control.Monad.Trans.Except
+import Data.Functor.Identity (Identity(..), runIdentity)
+import Control.Monad.Trans.Class (lift)
+import Support
+
+bump :: Either String Int -> Either String Int
+bump x = case x of
+  Right n -> Right (n + 1)
+  Left e -> Left e
+
+bumpI :: Identity (Either String Int) -> Identity (Either String Int)
+bumpI x = case x of
+  Identity y -> Identity (bump y)
+
+exceptSuite :: IO ()
+exceptSuite = do
+  monad
+  operations
+  transformer
+
+monad :: IO ()
+monad = do
+  expect "runExcept reports the error" (show (runExcept ((throwE "boom") :: Except String Int)))
+    "Left \"boom\""
+  expect "except builds from Either"
+    (show (runExcept ((except ((Right 1) :: Either String Int)) :: Except String Int)))
+    "Right 1"
+  expect "mapExcept maps the result"
+    (show
+      (runExcept
+        (mapExcept (map (+ 1)) ((except ((Right 1) :: Either String Int)) :: Except String Int))))
+    "Right 2"
+  expect "withExcept maps the error"
+    (show (runExcept (withExcept (\e -> e <> "!") ((throwE "x") :: Except String Int))))
+    "Left \"x!\""
+
+operations :: IO ()
+operations = do
+  expect "catchE handles the error"
+    (show
+      (runExcept
+        ((catchE ((throwE "boom") :: Except String Int) (\_ -> pure 42)) :: Except String Int)))
+    "Right 42"
+  expect "handleE leaves a success alone"
+    (show (runExcept ((handleE (\_ -> pure 0) ((pure 7) :: Except String Int)) :: Except String Int)))
+    "Right 7"
+  expect "tryE reports the error as a value"
+    (show
+      (runExcept ((tryE ((throwE "boom") :: Except String Int)) :: Except String (Either String Int))))
+    "Right (Left \"boom\")"
+  expect "finallyE runs the final action"
+    (show (runExcept ((finallyE ((pure 1) :: Except String Int) (pure ())) :: Except String Int)))
+    "Right 1"
+
+transformer :: IO ()
+transformer = do
+  let m = ExceptT (Identity ((Right 1) :: Either String Int))
+  expect "runExceptT unwraps the base monad" (show (runIdentity (runExceptT m))) "Right 1"
+  let failed = ExceptT (Identity ((Left "boom") :: Either String Int))
+  expect "runExceptT reports the error" (show (runIdentity (runExceptT failed))) "Left \"boom\""
+  let lifted = (lift (Identity (2 :: Int))) :: ExceptT String Identity Int
+  expect "lift keeps a success" (show (runIdentity (runExceptT lifted))) "Right 2"
+  let mapped = mapExceptT bumpI m
+  expect "mapExceptT maps the base action" (show (runIdentity (runExceptT mapped))) "Right 2"
+  let withE = withExceptT (\e -> e <> "!") failed
+  expect "withExceptT maps the error" (show (runIdentity (runExceptT withE))) "Left \"boom!\""

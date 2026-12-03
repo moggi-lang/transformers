@@ -1,0 +1,28 @@
+-- | The shared harness for the @transformers@ package's test modules.
+--
+-- Every case asserts; the first failure is named and stops the run with a
+-- non-zero exit. A module's whole test is one @...Suite :: IO ()@ the
+-- aggregator 'Suite.mog' calls.
+module Support
+  ( assertTrue
+  , expect
+  , expectBool
+  , expectInt
+  ) where
+
+import System.Exit (die)
+
+-- Pass is silent, fail names the case and stops.
+assertTrue :: String -> Bool -> IO ()
+assertTrue name ok = case ok of
+  True -> pure ()
+  False -> die ("FAIL: " <> name)
+
+expect :: String -> String -> String -> IO ()
+expect name got want = assertTrue (name <> " - got " <> got <> ", want " <> want) (got == want)
+
+expectInt :: String -> Int -> Int -> IO ()
+expectInt name got want = expect name (show got) (show want)
+
+expectBool :: String -> Bool -> Bool -> IO ()
+expectBool name got want = expect name (show got) (show want)

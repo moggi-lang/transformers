@@ -1,0 +1,65 @@
+-- | 'Control.Monad.Trans.State': the strict state monad and transformer.
+--
+-- Moggi is strict and has no bottoms, so the strictness half of the GHC test
+-- suite has no meaning here; the cases below are the same operations and the
+-- same observable answers, written against concrete values.
+module StateSuite (stateSuite) where
+
+import Control.Monad.Trans.State
+import Control.Monad.Signatures (Pass)
+import Data.Functor.Identity (Identity(..), runIdentity)
+import Support
+
+bumpS :: Identity (Int, Int) -> Identity (Int, Int)
+bumpS x = case x of
+  Identity (a, s) -> Identity (a + 100, s)
+
+stateSuite :: IO ()
+stateSuite = do
+  basics
+  transformer
+  applicativeAndMonad
+
+basics :: IO ()
+basics = do
+  let step =
+        do
+          x <- get
+          put (x + 1)
+          y <- get
+          pure (x, y)
+  expect "runState sequences get and put" (show (runState step 5)) "((5,6),6)"
+  expectInt "evalState discards the state" (evalState (modify (+ 1) >> get) 41) 42
+  expectInt "execState discards the value" (execState (modify (* 2)) 21) 42
+  expect "gets projects the state" (show (runState (gets (+ 1)) 1)) "(2,1)"
+  expect "state builds from a function" (show (runState (state (\s -> (s * 2, s + 1))) 3)) "(6,4)"
+  expect "modify' updates the state" (show (runState (modify' (+ 1)) 1)) "((),2)"
+  expect "modifyM updates the state from an action" (show (runState (modifyM (\s -> pure (s + 2))) 1))
+    "((),3)"
+
+transformer :: IO ()
+transformer = do
+  let m = StateT (\s -> Identity (s, s * 2))
+  expect "runStateT runs in the base monad" (show (runIdentity (runStateT m 3))) "(3,6)"
+  expectInt "evalStateT keeps the value" (runIdentity (evalStateT m 3)) 3
+  expectInt "execStateT keeps the state" (runIdentity (execStateT m 3)) 6
+  let shifted = mapStateT bumpS m
+  expect "mapStateT maps the base action" (show (runIdentity (runStateT shifted 3))) "(103,6)"
+  expect "withStateT modifies the incoming state" (show (runState (withStateT (+ 1) get) 1)) "(2,2)"
+  expect "mapState maps the result" (show (runState (mapState (\__lam0 ->
+    case __lam0 of
+      (a, s) -> (a * 10, s)) (state (\s -> (2, s)))) 1)) "(20,1)"
+  expect "withState modifies the incoming state" (show (runState (withState (* 2) get) 3)) "(6,6)"
+
+applicativeAndMonad :: IO ()
+applicativeAndMonad = do
+  expect "liftA2 runs both actions"
+    (show (runState (liftA2 (+) ((pure 1) :: State Int Int) (gets (* 2))) 3))
+    "(7,3)"
+  expect "ap keeps the last state"
+    (show (runState (((pure (+ 1)) :: State Int (Int -> Int)) <*> gets (* 2)) 3))
+    "(7,3)"
+  expect "map maps the value" (show (runState (map (* 3) ((pure 4) :: State Int Int)) 0)) "(12,0)"
+  expect ">> keeps the second action" (show (runState (((pure 1) :: State Int Int) >> pure 2) 0))
+    "(2,0)"
+  expect ">>= threads the value" (show (runState (get >>= (\s -> put (s + 1) >> pure s)) 4)) "(4,5)"

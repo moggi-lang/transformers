@@ -1,0 +1,59 @@
+-- | 'Control.Monad.Trans.Writer': the strict writer monad and transformer,
+-- and the CPS variant.
+module WriterSuite (writerSuite) where
+
+import Control.Monad.Trans.Writer
+import Data.Functor.Identity (Identity(..), runIdentity)
+import Control.Monad.Trans.Class (lift)
+import Support
+
+bumpW :: Identity (Int, String) -> Identity (Int, String)
+bumpW x = case x of
+  Identity (a, w) -> Identity (a + 1, w <> "-")
+
+bumpPair :: (Int, String) -> (Int, String)
+bumpPair p = case p of
+  (a, w) -> (a + 1, w <> "-")
+
+bang :: String -> String
+bang w = w <> "!"
+
+writerSuite :: IO ()
+writerSuite = do
+  monad
+  operations
+  transformer
+
+monad :: IO ()
+monad = do
+  expect "runWriter accumulates output" (show (runWriter (tell "a" >> tell "b"))) "((),\"ab\")"
+  expect "execWriter keeps the output" (show (execWriter (tell "x"))) "\"x\""
+  expect "writer pairs a value with output" (show (runWriter (writer (1 :: Int, "w")))) "(1,\"w\")"
+  expect "mapWriter maps both parts" (show (runWriter (mapWriter bumpPair (writer (1 :: Int, "x")))))
+    "(2,\"x-\")"
+
+operations :: IO ()
+operations = do
+  expect "listen exposes the output" (show (runWriter (listen (tell "ab" >> pure 3))))
+    "((3,\"ab\"),\"ab\")"
+  expect "listens projects the output"
+    (show (runWriter (listens (\w -> w <> "!") (tell "ab" >> pure 3))))
+    "((3,\"ab!\"),\"ab\")"
+  expect "pass applies the output function"
+    (show (runWriter (pass (tell "ab" >> pure (7 :: Int, bang)))))
+    "(7,\"ab!\")"
+  expect "censor maps the output" (show (runWriter (censor (\w -> w <> "!") (tell "ab" >> pure 7))))
+    "(7,\"ab!\")"
+  expect "tell then bind concatenates the outputs"
+    (show (runWriter (tell "1" >> tell "2" >> tell "3")))
+    "((),\"123\")"
+
+transformer :: IO ()
+transformer = do
+  let m = WriterT (Identity (1 :: Int, "w"))
+  expect "runWriterT unwraps the base monad" (show (runIdentity (runWriterT m))) "(1,\"w\")"
+  expect "execWriterT keeps the output" (show (runIdentity (execWriterT m))) "\"w\""
+  let mapped = mapWriterT bumpW (writer (1 :: Int, "x"))
+  expect "mapWriterT maps both parts" (show (runIdentity (runWriterT mapped))) "(2,\"x-\")"
+  let lifted = (lift (Identity (2 :: Int))) :: WriterT String Identity Int
+  expect "lift adds no output" (show (runIdentity (runWriterT lifted))) "(2,\"\")"

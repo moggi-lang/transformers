@@ -1,0 +1,61 @@
+{-# LANGUAGE NoImplicitPrelude #-}
+
+-- | This combines two transformers into a single compound transformer.
+-- Potentially useful for when a single transformer is required as a type
+-- argument.
+module Control.Monad.Trans.Compose
+  ( -- * The ComposeT transformer
+    ComposeT(..)
+  , liftComposeT
+  ) where
+
+import Prelude
+import Control.Applicative
+import Control.Monad
+import Control.Monad.Trans.Class (MonadTrans(lift))
+
+-- | The composition of two transformers: @ComposeT t1 t2@ applies @t1@
+-- outside @t2@.
+newtype ComposeT
+  (t1 :: (Type -> Type) -> Type -> Type)
+  (t2 :: (Type -> Type) -> Type -> Type)
+  (m :: Type -> Type)
+  a = ComposeT { runComposeT :: t1 (t2 m) a }
+
+-- The instances below call these helpers rather than 'map', 'pure' and '>>='
+-- directly: an instance method's own name resolves to the method being
+-- defined, and a helper whose signature states the inner constraint does not.
+
+innerMap :: Functor (t1 (t2 m)) => (a -> b) -> t1 (t2 m) a -> t1 (t2 m) b
+innerMap = map
+
+innerPure :: Applicative (t1 (t2 m)) => a -> t1 (t2 m) a
+innerPure = pure
+
+innerAp :: Applicative (t1 (t2 m)) => t1 (t2 m) (a -> b) -> t1 (t2 m) a -> t1 (t2 m) b
+innerAp f x = f <*> x
+
+innerLiftA2 :: Applicative (t1 (t2 m)) => (a -> b -> c) -> t1 (t2 m) a -> t1 (t2 m) b -> t1 (t2 m) c
+innerLiftA2 f x y = liftA2 f x y
+
+innerBind :: Monad (t1 (t2 m)) => t1 (t2 m) a -> (a -> t1 (t2 m) b) -> t1 (t2 m) b
+innerBind m k = m >>= k
+
+instance (MonadTrans t1, Monad (t2 m)) => Functor (ComposeT t1 t2 m) where
+  map f (ComposeT x) = ComposeT (innerMap f x)
+
+instance (MonadTrans t1, Monad (t2 m)) => Applicative (ComposeT t1 t2 m) where
+  pure = ComposeT . innerPure
+  (<*>) (ComposeT f) (ComposeT x) = ComposeT (innerAp f x)
+  liftA2 f (ComposeT x) (ComposeT y) = ComposeT (innerLiftA2 f x y)
+
+instance (MonadTrans t1, Monad (t2 m)) => Monad (ComposeT t1 t2 m) where
+  (>>=) (ComposeT x) k = ComposeT (innerBind x (runComposeT . k))
+
+-- | Lift a computation through both transformers.
+--
+-- This stands in for a @MonadTrans (ComposeT t1 t2)@ instance: its @lift@ would
+-- need @Monad (t2 m)@ from @Monad m@ alone, which the checker cannot derive
+-- from @MonadTrans t2@.
+liftComposeT :: (MonadTrans t1, MonadTrans t2, Monad m, Monad (t2 m)) => m a -> ComposeT t1 t2 m a
+liftComposeT = ComposeT . lift . lift

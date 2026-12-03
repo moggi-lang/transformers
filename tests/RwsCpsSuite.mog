@@ -1,0 +1,64 @@
+-- | 'Control.Monad.Trans.RWS.CPS': the continuation-passing
+-- reader/writer/state monad and transformer.
+module RwsCpsSuite (rwsCpsSuite) where
+
+import Control.Monad.Trans.RWS.CPS
+import Data.Functor.Identity (Identity(..), runIdentity)
+import Control.Monad.Trans.Class (lift)
+import Support
+
+bumpR :: Identity (Int, Int, String) -> Identity (Int, Int, String)
+bumpR x = case x of
+  Identity (a, s, w) -> Identity (a + 1, s, w <> "-")
+
+bang :: String -> String
+bang w = w <> "!"
+
+rwsCpsSuite :: IO ()
+rwsCpsSuite = do
+  monad
+  operations
+  transformer
+
+action :: RWS String String Int (String, Int)
+action = do
+  e <- ask
+  s <- get
+  put (s + 1)
+  tell "e"
+  pure (e, s)
+
+monad :: IO ()
+monad = do
+  expect "runRWS reads, writes and updates" (show (runRWS action "env" 1)) "((\"env\",1),2,\"e\")"
+  expect "evalRWS discards the final state" (show (evalRWS action "env" 1)) "((\"env\",1),\"e\")"
+  expect "execRWS discards the value" (show (execRWS action "env" 1)) "(2,\"e\")"
+  expect "asks projects the environment"
+    (show (evalRWS ((asks (\e -> e + 1)) :: RWS Int String () Int) (1 :: Int) ()))
+    "(2,\"\")"
+  expect "censor maps the output"
+    (show (runRWS (censor (\w -> w <> "!") (tell "ab" >> pure 1)) () ()))
+    "(1,(),\"ab!\")"
+
+operations :: IO ()
+operations = do
+  expect "listen exposes the output"
+    (show (runRWS (listen (tell "ab" >> pure 3)) () ()))
+    "((3,\"ab\"),(),\"ab\")"
+  let passed = pass (tell "ab" >> pure (7 :: Int, bang))
+  expect "pass applies the output function" (show (runRWS passed () ())) "(7,(),\"ab!\")"
+
+transformer :: IO ()
+transformer = do
+  let m = rwsT (\r s -> Identity (r + s, s + 1, "w"))
+  expect "runRWST unwraps the base monad" (show (runIdentity (runRWST m 1 2))) "(3,3,\"w\")"
+  expect "evalRWST drops the state" (show (runIdentity (evalRWST m 1 2))) "(3,\"w\")"
+  expect "execRWST drops the value" (show (runIdentity (execRWST m 1 2))) "(3,\"w\")"
+  let lifted = (lift (Identity (5 :: Int))) :: RWST Int String Int Identity Int
+  expect "lift adds no output and leaves the state" (show (runIdentity (runRWST lifted 1 2)))
+    "(5,2,\"\")"
+  let modified = mapRWST bumpR m
+  expect "mapRWST maps the base action" (show (runIdentity (runRWST modified 1 2))) "(4,3,\"w-\")"
+  let withS = withRWST (\r s -> (r + 10, s + 20)) m
+  expect "withRWST modifies the environment and state" (show (runIdentity (runRWST withS 1 2)))
+    "(33,23,\"w\")"

@@ -1,0 +1,113 @@
+{-# LANGUAGE NoImplicitPrelude #-}
+
+-- | Adding a new kind of pure computation to an applicative functor.
+module Control.Applicative.Lift
+  ( -- * Lifting an applicative
+    Lift(..)
+  , unLift
+  , mapLift
+  , elimLift
+    -- * Collecting errors
+  , Errors
+  , runErrors
+  , failure
+  , eitherToErrors
+  ) where
+
+import Prelude
+import Data.Functor.Classes
+import Control.Applicative
+import Data.Functor.Constant
+import Moggi.Generics
+
+-- | Applicative functor formed by adding pure computations to a given
+-- applicative functor.
+data Lift f a = Pure a | Other (f a)
+  deriving (Generic)
+
+type Errors e = Lift (Constant e)
+
+instance Functor f => Functor (Lift f) where
+  map f (Pure x) = Pure (f x)
+  map f (Other y) = Other (map f y)
+
+instance Foldable f => Foldable (Lift f) where
+  foldMap f (Pure x) = f x
+  foldMap f (Other y) = foldMap f y
+
+instance Traversable f => Traversable (Lift f) where
+  traverse f (Pure x) = Pure <$> f x
+  traverse f (Other y) = Other <$> traverse f y
+
+-- | A combination is 'Pure' only if both parts are.
+instance Applicative f => Applicative (Lift f) where
+  pure = Pure
+  (<*>) (Pure f) ax = f <$> ax
+  (<*>) (Other f) ax = Other (f <*> unLift ax)
+  liftA2 f (Pure x) (Pure y) = Pure (f x y)
+  liftA2 f (Pure x) (Other y) = Other (f x <$> y)
+  liftA2 f (Other x) (Pure y) = Other (map (\g -> f g y) x)
+  liftA2 f (Other x) (Other y) = Other (liftA2 f x y)
+
+-- | A combination is 'Pure' only either part is.
+instance Alternative f => Alternative (Lift f) where
+  empty = Other empty
+  (<|>) (Pure x) _ = Pure x
+  (<|>) (Other _) (Pure y) = Pure y
+  (<|>) (Other x) (Other y) = Other (x <|> y)
+
+-- | Projection to the other functor.
+unLift :: Applicative f => Lift f a -> f a
+unLift (Pure x) = pure x
+unLift (Other e) = e
+
+-- | Apply a transformation to the other computation.
+mapLift :: (f a -> g a) -> Lift f a -> Lift g a
+mapLift _ (Pure x) = Pure x
+mapLift f (Other e) = Other (f e)
+
+-- | Eliminator for 'Lift'.
+--
+-- * @'elimLift' f g . 'pure' = f@
+--
+-- * @'elimLift' f g . 'Other' = g@
+elimLift :: (a -> r) -> (f a -> r) -> Lift f a -> r
+elimLift f _ (Pure x) = f x
+elimLift _ g (Other e) = g e
+
+-- | An applicative functor that collects a monoid (e.g. lists) of errors.
+-- A sequence of computations fails if any of its components do, but
+-- unlike monads made with 'Control.Monad.Trans.Except.ExceptT' from
+-- "Control.Monad.Trans.Except", these computations continue after an
+-- error, collecting all the errors.
+--
+-- __The use of `Constant` will be replaced by @Data.Functor.Const.Const@ by
+-- `transformers-0.8`. It is recommended to convert to and from the @Either@
+-- values using functions in this module, rather than manipulating the
+-- underlying @Lift@ed @Constant@ values directly.
+--
+--
+-- * @'pure' f '<*>' 'pure' x = 'pure' (f x)@
+--
+-- * @'pure' f '<*>' 'failure' e = 'failure' e@
+--
+-- * @'failure' e '<*>' 'pure' x = 'failure' e@
+--
+-- * @'failure' e1 '<*>' 'failure' e2 = 'failure' (e1 '<>' e2)@
+--
+-- Extractor for computations with accumulating errors.
+--
+-- * @'runErrors' ('pure' x) = 'Right' x@
+--
+-- * @'runErrors' ('failure' e) = 'Left' e@
+runErrors :: Errors e a -> Either e a
+runErrors (Other (Constant e)) = Left e
+runErrors (Pure x) = Right x
+
+-- | Report an error.
+failure :: e -> Errors e a
+failure e = Other (Constant e)
+
+-- | Convert from 'Either' to 'Errors' (inverse of 'runErrors').
+eitherToErrors :: Either e a -> Errors e a
+eitherToErrors = either failure Pure

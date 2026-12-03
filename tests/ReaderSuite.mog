@@ -1,0 +1,24 @@
+-- | 'Control.Monad.Trans.Reader': the reader monad and transformer.
+module ReaderSuite (readerSuite) where
+
+import Control.Monad.Trans.Reader
+import Data.Functor.Identity (Identity(..), runIdentity)
+import Support
+
+bumpRd :: Identity Int -> Identity Int
+bumpRd x = case x of
+  Identity n -> Identity (n + 100)
+
+readerSuite :: IO ()
+readerSuite = do
+  expectInt "runReader passes the environment" (runReader (asks (+ 1)) 41) 42
+  expectInt "ask answers the environment" (runReader ask 7) 7
+  expectInt "local modifies the environment" (runReader (local (* 2) ask) 21) 42
+  expect "reader builds from a function" (show (runReader (reader (\r -> r <> "!")) "hi")) "\"hi!\""
+  expectInt "runReaderT runs in the base monad" (runIdentity (runReaderT ask 7)) 7
+  let nested = runReaderT (local (+ 1) ask) (1 :: Int)
+  expect "local scopes the change" (show (runIdentity nested)) "2"
+  let modified = mapReaderT bumpRd (ReaderT (\r -> Identity r))
+  expect "mapReaderT maps the base action" (show (runIdentity (runReaderT modified 1))) "101"
+  expect "withReader modifies the environment" (show (runReader (withReader (* 3) ask) 2)) "6"
+  expect "map maps the value" (show (runReader (map (* 2) ask) 4)) "8"

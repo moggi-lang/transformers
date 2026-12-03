@@ -1,0 +1,135 @@
+-- | The remaining transformers: 'Control.Monad.Trans.Identity',
+-- 'Control.Monad.Trans.Maybe', 'Control.Monad.Trans.Cont',
+-- 'Control.Monad.Trans.Select', 'Control.Monad.Trans.Accum',
+-- 'Control.Applicative.Backwards', 'Control.Applicative.Lift',
+-- 'Data.Functor.Constant' and 'Data.Functor.Reverse'.
+module MiscSuite (miscSuite) where
+
+import Control.Applicative (pure)
+import Control.Applicative.Backwards (Backwards(..))
+import Control.Applicative.Lift (Lift(..), elimLift, mapLift, unLift)
+import Control.Monad (liftM)
+import Control.Monad.Trans.Accum
+import Control.Monad.Trans.Class (lift)
+import Control.Monad.Trans.Cont
+import Control.Monad.Trans.Identity
+import Control.Monad.Trans.Maybe
+import Control.Monad.Trans.Select
+import Data.Bifunctor (bimap)
+import Data.Functor.Constant (Constant(..))
+import Data.Functor.Identity (Identity(..), runIdentity)
+import Data.Functor.Reverse (Reverse(..))
+import Support
+
+bumpIdn :: Identity Int -> Identity Int
+bumpIdn x = case x of
+  Identity n -> Identity (n + 1)
+
+bumpM :: Identity (Maybe Int) -> Identity (Maybe Int)
+bumpM x = case x of
+  Identity y -> Identity (map (+ 1) y)
+
+miscSuite :: IO ()
+miscSuite = do
+  identityT
+  maybeT
+  contT
+  selectT
+  accumT
+  backwards
+  liftApplicative
+  constant
+  reverse
+
+identityT :: IO ()
+identityT = do
+  let m = (pure 5) :: IdentityT Identity Int
+  expectInt "runIdentityT unwraps the base monad" (runIdentity (runIdentityT m)) 5
+  let mapped = mapIdentityT bumpIdn ((pure 5) :: IdentityT Identity Int)
+  expect "mapIdentityT maps the base action" (show (runIdentity (runIdentityT mapped))) "6"
+  let lifted = (lift (Identity (2 :: Int))) :: IdentityT Identity Int
+  expectInt "lift enters the identity transformer" (runIdentity (runIdentityT lifted)) 2
+
+maybeT :: IO ()
+maybeT = do
+  expect "runMaybeT on a value" (show (runIdentity (runMaybeT ((pure 1) :: MaybeT Identity Int))))
+    "Just 1"
+  let nothing = MaybeT (Identity (Nothing :: Maybe Int))
+  expect "runMaybeT reports Nothing" (show (runIdentity (runMaybeT nothing))) "Nothing"
+  expect "bind short-circuits on Nothing"
+    (show (runIdentity (runMaybeT (nothing >>= (\x -> pure (x + 1))))))
+    "Nothing"
+  let mapped = mapMaybeT bumpM (MaybeT (Identity (Just (1 :: Int))))
+  expect "mapMaybeT maps the base action" (show (runIdentity (runMaybeT mapped))) "Just 2"
+
+contT :: IO ()
+contT = do
+  expectInt "runCont applies the continuation" (runCont (cont (\k -> k 5)) (\x -> x + 1)) 6
+  expectInt "evalCont uses id" (evalCont ((pure 3) :: Cont Int Int)) 3
+  expectInt "callCC short-circuits" (runCont (callCC (\k -> k 1)) (\x -> x + 1)) 2
+  expectInt "mapCont maps the final continuation"
+    (runCont (mapCont (+ 1) ((pure 3) :: Cont Int Int)) (\x -> x))
+    4
+  expectInt "withCont maps the continuation"
+    (runCont (withCont (\k x -> k (x + 1)) ((pure 3) :: Cont Int Int)) (\x -> x))
+    4
+  let lifted = (lift (Identity (4 :: Int))) :: ContT Int Identity Int
+  expectInt "lift enters the continuation transformer" (runIdentity (runContT lifted Identity)) 4
+
+selectT :: IO ()
+selectT = do
+  expectInt "runSelect answers a pure value" (runSelect (pure 42) (\x -> x + 1)) 42
+  expectInt "select applies the continuation to pick the answer"
+    (runSelect (select (\k -> k 1)) (\x -> x + 1))
+    2
+
+accumT :: IO ()
+accumT = do
+  let step =
+        do
+          add "a"
+          look
+  expect "runAccum replaces the output and reads the result" (show (runAccum step "z"))
+    "(\"za\",\"a\")"
+  expect "execAccum keeps the output" (show (execAccum (add "a") "z")) "\"a\""
+  expect "evalAccum keeps the value" (show (evalAccum (looks (\w -> w <> "!") >> pure 7) "z")) "7"
+  let m = AccumT (\w -> Identity (1 :: Int, w <> "a"))
+  expect "runAccumT accumulates into the base monad" (show (runIdentity (runAccumT m "z")))
+    "(1,\"za\")"
+
+backwards :: IO ()
+backwards = do
+  expectInt "map over Backwards maps the underlying functor"
+    (runIdentity (forwards (map (+ 1) (Backwards (Identity 1)))))
+    2
+  let applied = Backwards (Identity (\x -> x + 1)) <*> Backwards (Identity 1)
+  expectInt "Backwards applies the function after the value" (runIdentity (forwards applied)) 2
+
+liftApplicative :: IO ()
+liftApplicative = do
+  expectInt "unLift unwraps Pure" (runIdentity (unLift ((Pure 5) :: Lift Identity Int))) 5
+  expectInt "mapLift leaves a Pure alone"
+    (runIdentity (unLift (mapLift bumpIdn ((Pure 5) :: Lift Identity Int))))
+    5
+  expectInt "mapLift maps Other"
+    (runIdentity (unLift (mapLift bumpIdn ((Other (Identity 5)) :: Lift Identity Int))))
+    6
+  expectInt "elimLift folds both constructors"
+    (elimLift (+ 100) runIdentity ((Pure 5) :: Lift Identity Int))
+    105
+  expectInt "elimLift folds Other" (elimLift (+ 100) runIdentity (Other (Identity 5))) 5
+
+constant :: IO ()
+constant = do
+  expectInt "getConstant reads the value" (getConstant ((Constant 5) :: Constant Int String)) 5
+  expect "bimap touches the first component"
+    (show (bimap (+ 1) (\s -> s <> "!") ((Constant 5) :: Constant Int String)))
+    "Constant 6"
+  expect "map leaves the phantom component alone"
+    (show (getConstant (map (\s -> s <> "!") ((Constant 5) :: Constant Int String))))
+    "5"
+
+reverse :: IO ()
+reverse = do
+  expect "getReverse unwraps" (show (getReverse (Reverse [1, 2, 3]))) "[1,2,3]"
+  expect "Reverse folds right to left" (foldMap show (Reverse [1, 2, 3])) "321"

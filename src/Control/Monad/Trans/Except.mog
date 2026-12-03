@@ -1,0 +1,255 @@
+{-# LANGUAGE NoImplicitPrelude #-}
+
+-- | This monad transformer extends a monad with the ability to throw
+-- and catch exceptions.
+--
+-- A sequence of actions terminates normally, producing a value,
+-- only if none of the actions in the sequence throws an exception.
+-- If one throws an exception, the rest of the sequence is skipped and
+-- the composite action exits with that exception.
+--
+-- If the value of the exception is not required, the variant in
+-- "Control.Monad.Trans.Maybe" may be used instead.
+module Control.Monad.Trans.Except
+  ( -- * The Except monad
+    Except
+  , except
+  , runExcept
+  , mapExcept
+  , withExcept
+    -- * The ExceptT monad transformer
+  , ExceptT(..)
+  , mapExceptT
+  , withExceptT
+    -- * Exception operations
+  , throwE
+  , catchE
+  , handleE
+  , tryE
+  , finallyE
+  , onE
+    -- * Lifting other operations
+  , liftCallCC
+  , liftListen
+  , liftPass
+  ) where
+
+import Prelude
+import Control.Monad.IO.Class
+import Control.Monad.Signatures
+import Control.Monad.Trans.Class
+import Data.Functor.Classes
+import Data.Functor.Contravariant
+import Data.Functor.Identity
+import Control.Applicative
+import Control.Monad
+import Control.Monad.Fail (MonadFail(..))
+import Control.Monad.Fix
+import Control.Monad.Zip (MonadZip(mzipWith))
+import Moggi.Generics
+
+-- | The parameterizable exception monad, which is strict.
+--
+-- Computations are either exceptions (of any type) or normal values.
+-- These computations are plain values, and are unrelated to the
+-- "Control.Exception" mechanism, which is tied to the 'IO' monad.
+--
+-- The 'pure' function returns a normal value, while @>>=@ exits on
+-- the first exception.  For a variant that continues after an error
+-- and collects all the errors, see 'Control.Applicative.Lift.Errors'.
+-- Constructor for computations in the exception monad.
+-- (The inverse of 'runExcept').
+except :: Monad m => Either e a -> ExceptT e m a
+except m = ExceptT (pure m)
+
+-- | Extractor for computations in the exception monad.
+-- (The inverse of 'except').
+runExcept :: Except e a -> Either e a
+runExcept (ExceptT m) = runIdentity m
+
+-- | Map the unwrapped computation using the given function.
+--
+-- * @'runExcept' ('mapExcept' f m) = f ('runExcept' m)@
+mapExcept :: (Either e a -> Either e' b) -> Except e a -> Except e' b
+mapExcept f = mapExceptT (Identity . f . runIdentity)
+
+-- | Transform any exceptions thrown by the computation using the given
+-- function (a specialization of 'withExceptT').
+withExcept :: (e -> e') -> Except e a -> Except e' a
+withExcept f m = withExceptT f m
+
+-- | A monad transformer that adds exceptions to other monads.
+--
+-- @ExceptT@ constructs a strict monad parameterized over two things:
+--
+-- * e - An arbitrary exception type.
+--
+-- * m - The inner monad.
+--
+-- The monadic computations are a plain values.  They are unrelated to
+-- the "Control.Exception" mechanism, which is tied to the 'IO' monad.
+--
+-- The 'pure' function yields a computation that produces the given
+-- value, while @>>=@ sequences two subcomputations, exiting on the
+-- first exception.
+newtype ExceptT e m a = ExceptT { runExceptT :: m (Either e a) }
+  deriving (Generic)
+
+type Except e a = ExceptT e Identity a
+
+-- | Map the unwrapped computation using the given function.
+--
+-- * @'runExceptT' ('mapExceptT' f m) = f ('runExceptT' m)@
+mapExceptT :: (m (Either e a) -> n (Either e' b)) -> ExceptT e m a -> ExceptT e' n b
+mapExceptT f m = ExceptT $ f (runExceptT m)
+
+-- | Transform any exceptions thrown by the computation using the
+-- given function.
+withExceptT :: Functor m => (e -> e') -> ExceptT e m a -> ExceptT e' m a
+withExceptT f = mapExceptT $ map $ either (Left . f) Right
+
+instance Functor m => Functor (ExceptT e m) where
+  map f = ExceptT . map (map f) . runExceptT
+
+instance Foldable f => Foldable (ExceptT e f) where
+  foldMap f (ExceptT a) = foldMap (either (const mempty) f) a
+
+instance Traversable f => Traversable (ExceptT e f) where
+  traverse f (ExceptT a) = ExceptT <$> traverse (either (pure . Left) (map Right . f)) a
+
+instance Monad m => Applicative (ExceptT e m) where
+  pure a = ExceptT $ pure (Right a)
+  (<*>) (ExceptT f) (ExceptT v) = ExceptT $ (do
+    mf <- f
+    case mf of
+      Left e -> pure (Left e)
+      Right k -> do
+        mv <- v
+        case mv of
+          Left e -> pure (Left e)
+          Right x -> pure (Right (k x)))
+  liftA2 f (ExceptT x) (ExceptT y) = ExceptT $ (do
+    mx <- x
+    case mx of
+      Left e -> pure (Left e)
+      Right x' -> do
+        my <- y
+        case my of
+          Left e -> pure (Left e)
+          Right y' -> pure (Right (f x' y')))
+  (*>) m k = m >>= (\_ -> k)
+
+instance (Monad m, Monoid e) => Alternative (ExceptT e m) where
+  empty = ExceptT $ pure (Left mempty)
+  (<|>) (ExceptT mx) (ExceptT my) = ExceptT $ (do
+    ex <- mx
+    case ex of
+      Left e -> liftM (either (Left . ((e <>))) Right) my
+      Right x -> pure (Right x))
+
+instance Monad m => Monad (ExceptT e m) where
+  (>>=) m k = ExceptT $ (do
+    a <- runExceptT m
+    case a of
+      Left e -> pure (Left e)
+      Right x -> runExceptT (k x))
+
+instance MonadFail m => MonadFail (ExceptT e m) where
+  fail msg = ExceptT (fail msg)
+
+instance (Monad m, Monoid e) => MonadPlus (ExceptT e m) where
+  mzero = ExceptT $ pure (Left mempty)
+  mplus (ExceptT mx) (ExceptT my) = ExceptT $ (do
+    ex <- mx
+    case ex of
+      Left e -> liftM (either (Left . ((e <>))) Right) my
+      Right x -> pure (Right x))
+
+instance MonadFix m => MonadFix (ExceptT e m) where
+  mfix f = ExceptT (mfix (runExceptT . f . either (const bomb) id))
+    where
+      bomb = error "mfix (ExceptT): inner computation returned Left value"
+
+instance MonadTrans (ExceptT e) where
+  lift m = ExceptT (liftM Right m)
+
+instance MonadZip m => MonadZip (ExceptT e m) where
+  mzipWith f (ExceptT a) (ExceptT b) = ExceptT $ mzipWith (liftA2 f) a b
+
+instance Contravariant m => Contravariant (ExceptT e m) where
+  contramap f = ExceptT . contramap (map f) . runExceptT
+
+-- | Signal an exception value @e@.
+--
+-- * @'runExceptT' ('throwE' e) = 'pure' ('Left' e)@
+--
+-- * @'throwE' e >>= m = 'throwE' e@
+throwE :: Monad m => e -> ExceptT e m a
+throwE = ExceptT . pure . Left
+
+-- | Handle an exception.
+--
+-- * @'catchE' ('lift' m) h = 'lift' m@
+--
+-- * @'catchE' ('throwE' e) h = h e@
+catchE
+  :: Monad m
+  => ExceptT e m a
+     -- ^ the inner computation
+  -> (e -> ExceptT e' m a)
+     -- ^ a handler for exceptions in the inner
+     -- computation
+  -> ExceptT e' m a
+catchE m h = ExceptT $ (do
+  a <- runExceptT m
+  case a of
+    Left l -> runExceptT (h l)
+    Right r -> pure (Right r))
+
+-- | The same as @'flip' 'catchE'@, which is useful in situations where
+-- the code for the handler is shorter.
+handleE :: Monad m => (e -> ExceptT e' m a) -> ExceptT e m a -> ExceptT e' m a
+handleE = flip catchE
+
+-- | Similar to 'catchE', but returns an 'Either' result which is
+-- @('Right' a)@ if no exception was thown, or @('Left' ex)@ if an
+-- exception @ex@ was thrown.
+tryE :: Monad m => ExceptT e m a -> ExceptT e m (Either e a)
+tryE m = catchE (liftM Right m) (pure . Left)
+
+-- | @'finallyE' a b@ executes computation @a@ followed by computation @b@,
+-- even if @a@ exits early by throwing an exception.  In the latter case,
+-- the exception is re-thrown after @b@ has been executed.
+finallyE :: Monad m => ExceptT e m a -> ExceptT e m () -> ExceptT e m a
+finallyE m closer = do
+  res <- tryE m
+  closer
+  either throwE pure res
+
+-- | If the first action succeeds, pure its value, ignoring the
+-- second action.  If the first action throws an exception, run the
+-- second action and then throw an exception, either the one thrown by
+-- the second action, if any, or the one thrown by the first action.
+onE :: Monad m => ExceptT e m a -> ExceptT e m b -> ExceptT e m a
+onE action1 action2 = catchE action1 (\e -> action2 >> throwE e)
+
+-- | Lift a @callCC@ operation to the new monad.
+liftCallCC :: CallCC m (Either e a) (Either e b) -> CallCC (ExceptT e m) a b
+liftCallCC callCC f = ExceptT $ callCC $ (\c -> runExceptT (f (\a -> ExceptT $ c (Right a))))
+
+-- | Lift a @listen@ operation to the new monad.
+liftListen :: Monad m => Listen w m (Either e a) -> Listen w (ExceptT e m) a
+liftListen listen = mapExceptT $ (\m ->
+  do
+    bound1 <- listen m
+    let (a, w) = bound1
+    pure $ map (\r -> (r, w)) a)
+
+-- | Lift a @pass@ operation to the new monad.
+liftPass :: Monad m => Pass w m (Either e a) -> Pass w (ExceptT e m) a
+liftPass pass = mapExceptT $ (\m ->
+  pass $ (do
+    a <- m
+    pure $ (case a of
+      Left l -> (Left l, id)
+      Right (r, f) -> (Right r, f))))

@@ -1,0 +1,95 @@
+{-# LANGUAGE NoImplicitPrelude #-}
+
+-- | The identity monad transformer.
+--
+-- This is useful for functions parameterized by a monad transformer.
+module Control.Monad.Trans.Identity
+  ( -- * The identity monad transformer
+    IdentityT(..)
+  , mapIdentityT
+    -- * Lifting other operations
+  , liftCatch
+  , liftCallCC
+  ) where
+
+import Control.Monad.IO.Class (MonadIO(liftIO))
+import Control.Monad.Signatures
+import Control.Monad.Trans.Class (MonadTrans(lift))
+import Data.Functor.Classes
+import Data.Functor.Contravariant
+import Control.Applicative
+import Control.Monad (MonadPlus(mzero, mplus))
+import Control.Monad.Fail (MonadFail(..))
+import Control.Monad.Fix (MonadFix(mfix))
+import Control.Monad.Zip (MonadZip(mzipWith))
+import Data.Foldable
+import Prelude hiding (foldr, foldr1, foldl, foldl1, null, length)
+import Moggi.Generics
+
+-- | The trivial monad transformer, which maps a monad to an equivalent monad.
+newtype IdentityT f a = IdentityT { runIdentityT :: f a }
+  deriving (Generic)
+
+instance Functor m => Functor (IdentityT m) where
+  map f = mapIdentityT (map f)
+
+instance Foldable f => Foldable (IdentityT f) where
+  foldMap f (IdentityT t) = foldMap f t
+  foldr f z (IdentityT t) = foldr f z t
+  foldl f z (IdentityT t) = foldl f z t
+  foldr1 f (IdentityT t) = foldr1 f t
+  foldl1 f (IdentityT t) = foldl1 f t
+  null (IdentityT t) = null t
+  length (IdentityT t) = length t
+
+instance Traversable f => Traversable (IdentityT f) where
+  traverse f (IdentityT a) = IdentityT <$> traverse f a
+
+instance Applicative m => Applicative (IdentityT m) where
+  pure x = IdentityT (pure x)
+  (<*>) = lift2IdentityT (<*>)
+  liftA2 f = lift2IdentityT (liftA2 f)
+  (*>) = lift2IdentityT (*>)
+  (<*) = lift2IdentityT (<*)
+
+instance Alternative m => Alternative (IdentityT m) where
+  empty = IdentityT empty
+  (<|>) = lift2IdentityT (<|>)
+
+instance Monad m => Monad (IdentityT m) where
+  (>>=) m k = IdentityT $ runIdentityT . k =<< runIdentityT m
+
+instance MonadFail m => MonadFail (IdentityT m) where
+  fail msg = IdentityT $ fail msg
+
+instance MonadPlus m => MonadPlus (IdentityT m) where
+  mzero = IdentityT mzero
+  mplus = lift2IdentityT mplus
+
+instance MonadFix m => MonadFix (IdentityT m) where
+  mfix f = IdentityT (mfix (runIdentityT . f))
+
+instance MonadZip m => MonadZip (IdentityT m) where
+  mzipWith f = lift2IdentityT (mzipWith f)
+
+instance MonadTrans IdentityT where
+  lift = IdentityT
+
+instance Contravariant f => Contravariant (IdentityT f) where
+  contramap f = IdentityT . contramap f . runIdentityT
+
+-- | Lift a unary operation to the new monad.
+mapIdentityT :: (m a -> n b) -> IdentityT m a -> IdentityT n b
+mapIdentityT f = IdentityT . f . runIdentityT
+
+-- | Lift a binary operation to the new monad.
+lift2IdentityT :: (m a -> n b -> p c) -> IdentityT m a -> IdentityT n b -> IdentityT p c
+lift2IdentityT f a b = IdentityT (f (runIdentityT a) (runIdentityT b))
+
+-- | Lift a @callCC@ operation to the new monad.
+liftCallCC :: CallCC m a b -> CallCC (IdentityT m) a b
+liftCallCC callCC f = IdentityT $ callCC $ (\c -> runIdentityT (f (IdentityT . c)))
+
+-- | Lift a @catchE@ operation to the new monad.
+liftCatch :: Catch e m a -> Catch e (IdentityT m) a
+liftCatch f m h = IdentityT $ f (runIdentityT m) (runIdentityT . h)

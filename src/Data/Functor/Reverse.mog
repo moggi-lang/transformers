@@ -1,0 +1,67 @@
+{-# LANGUAGE NoImplicitPrelude #-}
+
+-- | Making functors whose elements are notionally in the reverse order
+-- from the original functor.
+module Data.Functor.Reverse (Reverse(..)) where
+
+import Control.Applicative.Backwards
+import Data.Functor.Classes
+import Data.Functor.Contravariant
+import Prelude hiding (foldr, foldr1, foldl, foldl1, null, length)
+import Control.Applicative
+import Control.Monad
+import Control.Monad.Fail (MonadFail(..))
+import Data.Foldable
+import Data.Monoid (Dual(..))
+import Moggi.Generics
+
+-- | The same functor, but with 'Foldable' and 'Traversable' instances
+-- that process the elements in the reverse order.
+newtype Reverse f a = Reverse { getReverse :: f a }
+  deriving (Generic)
+
+-- | Derived instance.
+instance Functor f => Functor (Reverse f) where
+  map f (Reverse a) = Reverse (map f a)
+
+-- | Derived instance.
+instance Applicative f => Applicative (Reverse f) where
+  pure a = Reverse (pure a)
+  (<*>) (Reverse f) (Reverse a) = Reverse (f <*> a)
+  liftA2 f (Reverse x) (Reverse y) = Reverse (liftA2 f x y)
+
+-- | Derived instance.
+instance Alternative f => Alternative (Reverse f) where
+  empty = Reverse empty
+  (<|>) (Reverse x) (Reverse y) = Reverse (x <|> y)
+
+-- | Derived instance.
+instance Monad m => Monad (Reverse m) where
+  (>>=) m f = Reverse (getReverse m >>= getReverse . f)
+
+instance MonadFail m => MonadFail (Reverse m) where
+  fail msg = Reverse (fail msg)
+
+-- | Derived instance.
+instance MonadPlus m => MonadPlus (Reverse m) where
+  mzero = Reverse mzero
+  mplus (Reverse x) (Reverse y) = Reverse (mplus x y)
+
+-- | Fold from right to left.
+instance Foldable f => Foldable (Reverse f) where
+  foldMap f (Reverse t) = getDual (foldMap (Dual . f) t)
+  foldr f z (Reverse t) = foldl (flip f) z t
+  foldl f z (Reverse t) = foldr (flip f) z t
+  foldr1 f (Reverse t) = foldl1 (flip f) t
+  foldl1 f (Reverse t) = foldr1 (flip f) t
+  null (Reverse t) = null t
+  length (Reverse t) = length t
+
+-- | Fold from right to left.
+-- Traverse from right to left.
+instance Traversable f => Traversable (Reverse f) where
+  traverse f (Reverse t) = map Reverse . forwards $ traverse (Backwards . f) t
+
+-- | Derived instance.
+instance Contravariant f => Contravariant (Reverse f) where
+  contramap f = Reverse . contramap f . getReverse

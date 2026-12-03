@@ -1,0 +1,37 @@
+-- | 'Control.Monad.Trans.Compose': two transformers as one, following the
+-- Haskell package's own case: @ExceptT String@ composed with @StateT Int@,
+-- negating a count and then checking it.
+module ComposeSuite (composeSuite) where
+
+import Control.Monad.Trans.Compose
+import Control.Monad.Trans.Except
+import Control.Monad.Trans.State
+import Control.Monad.Trans.Class (lift)
+import Data.Functor.Identity (Identity(..), runIdentity)
+import Support
+
+type FallibleCountT = ComposeT (ExceptT String) (StateT Int)
+
+checkNonNeg :: FallibleCountT Identity ()
+checkNonNeg = ComposeT $ do
+  count <- lift get
+  if count < 0 then throwE ("count is negative (" <> show count <> ")") else pure ()
+
+run :: Int -> Either String ()
+run start = runIdentity (evalStateT (runExceptT (runComposeT checkNonNeg)) start)
+
+composeSuite :: IO ()
+composeSuite = do
+  expect "the check passes on a non-negative count" (show (run 10)) "Right ()"
+  expect "the check fails on a negative count" (show (run (-10)))
+    "Left \"count is negative (-10)\""
+  let negateThenCheck = lift (modify negate) >> runComposeT checkNonNeg
+  expect "lifting modifies the inner transformer's state"
+    (show (runIdentity (evalStateT (runExceptT negateThenCheck) (-10))))
+    "Right ()"
+  let lifted =
+        liftComposeT (Identity (5 :: Int))
+          :: ComposeT (ExceptT String) (StateT Int) Identity Int
+  expect "liftComposeT lifts through both transformers"
+    (show (runIdentity (evalStateT (runExceptT (runComposeT lifted)) 0)))
+    "Right 5"
