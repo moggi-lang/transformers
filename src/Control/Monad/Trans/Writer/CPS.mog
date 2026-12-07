@@ -18,8 +18,7 @@ module Control.Monad.Trans.Writer.CPS
   , execWriter
   , mapWriter
     -- * The WriterT monad transformer
-  , WriterT
-  , CPSWriterT(..)
+  , WriterT(..)
   , writerT
   , runWriterT
   , execWriterT
@@ -46,8 +45,8 @@ import Data.Functor.Identity
 
 -- | Construct a writer computation from a (result, output) pair.
 -- (The inverse of 'runWriter'.)
-writer :: (Monoid w, Monad m) => (a, w) -> CPSWriterT w m a
-writer (a, w') = CPSWriterT $ (\w -> pure (a, w <> w'))
+writer :: (Monoid w, Monad m) => (a, w) -> WriterT w m a
+writer (a, w') = WriterT $ (\w -> pure (a, w <> w'))
 
 -- | Unwrap a writer computation as a (result, output) pair.
 -- (The inverse of 'writer'.)
@@ -67,39 +66,33 @@ execWriter = runIdentity . execWriterT
 mapWriter :: (Monoid w, Monoid w') => ((a, w) -> (b, w')) -> Writer w a -> Writer w' b
 mapWriter f = mapWriterT (Identity . f . runIdentity)
 
--- | The transformer itself; 'WriterT' below is the public spelling.
-newtype CPSWriterT w m a = CPSWriterT { unWriterT :: w -> m (a, w) }
-
 -- | A writer monad parameterized by the output @w@ to accumulate and the
 -- inner monad @m@.
---
--- The newtype is named differently from the strict writer's @WriterT@ because
--- two newtypes of one name in a project collide in instance lookup.
-type WriterT w m a = CPSWriterT w m a
+newtype WriterT w m a = WriterT { unWriterT :: w -> m (a, w) }
 
 -- | A writer monad parameterized by the type @w@ of output to accumulate.
 --
 -- The 'pure' function produces the output 'mempty', while @m '>>=' k@ combines
 -- the outputs of the subcomputations using 'mappend' (also known as @<>@).
-type Writer w a = CPSWriterT w Identity a
+type Writer w a = WriterT w Identity a
 
 -- | Construct a writer computation from a (result, output) computation.
 -- (The inverse of 'runWriterT'.)
-writerT :: (Functor m, Monoid w) => m (a, w) -> CPSWriterT w m a
-writerT f = CPSWriterT $ (\w ->
+writerT :: (Functor m, Monoid w) => m (a, w) -> WriterT w m a
+writerT f = WriterT $ (\w ->
   map (\p ->
     case p of
       (a, w') -> (a, w <> w')) f)
 
 -- | Unwrap a writer computation.
 -- (The inverse of 'writerT'.)
-runWriterT :: Monoid w => CPSWriterT w m a -> m (a, w)
+runWriterT :: Monoid w => WriterT w m a -> m (a, w)
 runWriterT m = unWriterT m mempty
 
 -- | Extract the output from a writer computation.
 --
 -- * @'execWriterT' m = 'liftM' 'snd' ('runWriterT' m)@
-execWriterT :: (Monad m, Monoid w) => CPSWriterT w m a -> m w
+execWriterT :: (Monad m, Monoid w) => WriterT w m a -> m w
 execWriterT m = do
   bound1 <- runWriterT m
   let (_, w) = bound1
@@ -109,29 +102,29 @@ execWriterT m = do
 -- the given function.
 --
 -- * @'runWriterT' ('mapWriterT' f m) = f ('runWriterT' m)@
-mapWriterT :: (Monad n, Monoid w, Monoid w') => (m (a, w) -> n (b, w')) -> CPSWriterT w m a -> CPSWriterT w' n b
-mapWriterT f m = CPSWriterT $ (\w ->
+mapWriterT :: (Monad n, Monoid w, Monoid w') => (m (a, w) -> n (b, w')) -> WriterT w m a -> WriterT w' n b
+mapWriterT f m = WriterT $ (\w ->
   do
     bound2 <- f (runWriterT m)
     let (a, w') = bound2
     pure (a, w <> w'))
 
-instance Functor m => Functor (CPSWriterT w m) where
-  map f m = CPSWriterT $ (\w ->
+instance Functor m => Functor (WriterT w m) where
+  map f m = WriterT $ (\w ->
     (map (\__lam1 ->
       case __lam1 of
         (a, w') -> (f a, w')) $ unWriterT m w))
 
-instance Monad m => Applicative (CPSWriterT w m) where
-  pure a = CPSWriterT $ (\w -> pure (a, w))
-  (<*>) (CPSWriterT mf) (CPSWriterT mx) = CPSWriterT $ (\w ->
+instance Monad m => Applicative (WriterT w m) where
+  pure a = WriterT $ (\w -> pure (a, w))
+  (<*>) (WriterT mf) (WriterT mx) = WriterT $ (\w ->
     do
       bound3 <- mf w
       let (f, w') = bound3
       bound4 <- mx w'
       let (x, w'') = bound4
       pure (f x, w''))
-  liftA2 f (CPSWriterT mx) (CPSWriterT my) = CPSWriterT $ (\w ->
+  liftA2 f (WriterT mx) (WriterT my) = WriterT $ (\w ->
     do
       bound5 <- mx w
       let (x, w') = bound5
@@ -139,45 +132,45 @@ instance Monad m => Applicative (CPSWriterT w m) where
       let (y, w'') = bound6
       pure (f x y, w''))
 
-instance (Alternative m, Monad m) => Alternative (CPSWriterT w m) where
-  empty = CPSWriterT $ (\_ -> empty)
-  (<|>) (CPSWriterT m) (CPSWriterT n) = CPSWriterT $ (\w -> m w <|> n w)
+instance (Alternative m, Monad m) => Alternative (WriterT w m) where
+  empty = WriterT $ (\_ -> empty)
+  (<|>) (WriterT m) (WriterT n) = WriterT $ (\w -> m w <|> n w)
 
-instance Monad m => Monad (CPSWriterT w m) where
-  (>>=) m k = CPSWriterT $ (\w ->
+instance Monad m => Monad (WriterT w m) where
+  (>>=) m k = WriterT $ (\w ->
     do
       bound7 <- unWriterT m w
       let (a, w') = bound7
       unWriterT (k a) w')
 
-instance MonadFail m => MonadFail (CPSWriterT w m) where
-  fail msg = CPSWriterT $ (\_ -> fail msg)
+instance MonadFail m => MonadFail (WriterT w m) where
+  fail msg = WriterT $ (\_ -> fail msg)
 
-instance MonadPlus m => MonadPlus (CPSWriterT w m) where
-  mzero = CPSWriterT $ (\_ -> mzero)
-  mplus (CPSWriterT m) (CPSWriterT n) = CPSWriterT $ (\w -> mplus (m w) (n w))
+instance MonadPlus m => MonadPlus (WriterT w m) where
+  mzero = WriterT $ (\_ -> mzero)
+  mplus (WriterT m) (WriterT n) = WriterT $ (\w -> mplus (m w) (n w))
 
-instance MonadFix m => MonadFix (CPSWriterT w m) where
-  mfix f = CPSWriterT $ (\w ->
+instance MonadFix m => MonadFix (WriterT w m) where
+  mfix f = WriterT $ (\w ->
     mfix $ (\__lam2 ->
       case __lam2 of
         (a, _) -> unWriterT (f a) w))
 
-instance MonadTrans (CPSWriterT w) where
-  lift m = CPSWriterT $ (\w ->
+instance MonadTrans (WriterT w) where
+  lift m = WriterT $ (\w ->
     do
       a <- m
       pure (a, w))
 
 -- | @'tell' w@ is an action that produces the output @w@.
-tell :: (Monoid w, Monad m) => w -> CPSWriterT w m ()
+tell :: (Monoid w, Monad m) => w -> WriterT w m ()
 tell w = writer ((), w)
 
 -- | @'listen' m@ is an action that executes the action @m@ and adds its
 -- output to the value of the computation.
 --
 -- * @'runWriterT' ('listen' m) = 'liftM' (\\ (a, w) -> ((a, w), w)) ('runWriterT' m)@
-listen :: (Monoid w, Monad m) => CPSWriterT w m a -> CPSWriterT w m (a, w)
+listen :: (Monoid w, Monad m) => WriterT w m a -> WriterT w m (a, w)
 listen = listens id
 
 -- | @'listens' f m@ is an action that executes the action @m@ and adds
@@ -186,8 +179,8 @@ listen = listens id
 -- * @'listens' f m = 'liftM' (id *** f) ('listen' m)@
 --
 -- * @'runWriterT' ('listens' f m) = 'liftM' (\\ (a, w) -> ((a, f w), w)) ('runWriterT' m)@
-listens :: (Monoid w, Monad m) => (w -> b) -> CPSWriterT w m a -> CPSWriterT w m (a, b)
-listens f m = CPSWriterT $ (\w ->
+listens :: (Monoid w, Monad m) => (w -> b) -> WriterT w m a -> WriterT w m (a, b)
+listens f m = WriterT $ (\w ->
   do
     bound8 <- runWriterT m
     let (a, w') = bound8
@@ -198,8 +191,8 @@ listens f m = CPSWriterT $ (\w ->
 -- to the output.
 --
 -- * @'runWriterT' ('pass' m) = 'liftM' (\\ ((a, f), w) -> (a, f w)) ('runWriterT' m)@
-pass :: (Monoid w, Monoid w', Monad m) => CPSWriterT w m (a, w -> w') -> CPSWriterT w' m a
-pass m = CPSWriterT $ (\w ->
+pass :: (Monoid w, Monoid w', Monad m) => WriterT w m (a, w -> w') -> WriterT w' m a
+pass m = WriterT $ (\w ->
   do
     bound9 <- runWriterT m
     let ((a, f), w') = bound9
@@ -212,8 +205,8 @@ pass m = CPSWriterT $ (\w ->
 -- * @'censor' f m = 'pass' ('liftM' (\\ x -> (x,f)) m)@
 --
 -- * @'runWriterT' ('censor' f m) = 'liftM' (\\ (a, w) -> (a, f w)) ('runWriterT' m)@
-censor :: (Monoid w, Monad m) => (w -> w) -> CPSWriterT w m a -> CPSWriterT w m a
-censor f m = CPSWriterT $ (\w ->
+censor :: (Monoid w, Monad m) => (w -> w) -> WriterT w m a -> WriterT w m a
+censor f m = WriterT $ (\w ->
   do
     bound10 <- runWriterT m
     let (a, w') = bound10
@@ -223,14 +216,14 @@ censor f m = CPSWriterT $ (\w ->
 -- The uniformity property (see "Control.Monad.Signatures") implies that
 -- the lifted @callCC@ discards any output from the body on entering
 -- the saved continuation.
-liftCallCC :: CallCC m (a, w) (b, w) -> CallCC (CPSWriterT w m) a b
-liftCallCC callCC f = CPSWriterT $ (\w ->
-  callCC $ (\c -> unWriterT (f (\a -> CPSWriterT $ (\_ -> c (a, w)))) w))
+liftCallCC :: CallCC m (a, w) (b, w) -> CallCC (WriterT w m) a b
+liftCallCC callCC f = WriterT $ (\w ->
+  callCC $ (\c -> unWriterT (f (\a -> WriterT $ (\_ -> c (a, w)))) w))
 
 -- | Lift a @catchE@ operation to the new monad.
 -- The uniformity property (see "Control.Monad.Signatures") implies that
 -- the lifted @catchE@ discards any output from the body on entering
 -- the handler.
-liftCatch :: Catch e m (a, w) -> Catch e (CPSWriterT w m) a
-liftCatch catchE m h = CPSWriterT $ (\w ->
+liftCatch :: Catch e m (a, w) -> Catch e (WriterT w m) a
+liftCatch catchE m h = WriterT $ (\w ->
   catchE (unWriterT m w) (\e -> unWriterT (h e) w))
