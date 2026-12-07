@@ -16,8 +16,8 @@ module Control.Monad.Trans.RWS.CPS
   , execRWS
   , mapRWS
   , withRWS
-    -- * The RWST monad transformer
-  , RWST(..)
+    -- * The RWSTCPS monad transformer
+  , RWSTCPS(..)
   , rwsT
   , runRWST
   , evalRWST
@@ -60,7 +60,7 @@ import Data.Functor.Identity
 -- | Construct an RWS computation from a function.
 -- (The inverse of 'runRWS'.)
 rws :: Monoid w => (r -> s -> (a, s, w)) -> RWS r w s a
-rws f = RWST $ (\r s w ->
+rws f = RWSTCPS $ (\r s w ->
   case f r s of
     (a, s', w') -> pure (a, s', w <> w'))
 
@@ -100,28 +100,32 @@ withRWS = withRWST
 -- | A monad transformer adding reading an environment of type @r@,
 -- collecting an output of type @w@ and updating a state of type @s@
 -- to an inner monad @m@.
-newtype RWST r w s m a = RWST { unRWST :: r -> s -> w -> m (a, s, w) }
+-- | The reference spells this type @RWST@. Moggi keys an instance head by the
+-- transformer's bare type name, so it cannot share that name with the strict
+-- RWS transformer; "Control.Monad.RWS.CPS" exports it under the reference's
+-- name in the @mtl@ package.
+newtype RWSTCPS r w s m a = RWSTCPS { unRWST :: r -> s -> w -> m (a, s, w) }
 
 -- | A monad containing an environment of type @r@, output of type @w@
 -- and an updatable state of type @s@.
-type RWS r w s a = RWST r w s Identity a
+type RWS r w s a = RWSTCPS r w s Identity a
 
--- | Construct an RWST computation from a function.
+-- | Construct an RWSTCPS computation from a function.
 -- (The inverse of 'runRWST'.)
-rwsT :: (Functor m, Monoid w) => (r -> s -> m (a, s, w)) -> RWST r w s m a
-rwsT f = RWST $ (\r s w ->
+rwsT :: (Functor m, Monoid w) => (r -> s -> m (a, s, w)) -> RWSTCPS r w s m a
+rwsT f = RWSTCPS $ (\r s w ->
   (map (\__lam0 ->
     case __lam0 of
       (a, s', w') -> (a, s', w <> w')) $ f r s))
 
--- | Unwrap an RWST computation as a function.
+-- | Unwrap an RWSTCPS computation as a function.
 -- (The inverse of 'rwsT'.)
-runRWST :: Monoid w => RWST r w s m a -> r -> s -> m (a, s, w)
+runRWST :: Monoid w => RWSTCPS r w s m a -> r -> s -> m (a, s, w)
 runRWST m r s = unRWST m r s mempty
 
 -- | Evaluate a computation with the given initial state and environment,
 -- returning the final value and output, discarding the final state.
-evalRWST :: (Monad m, Monoid w) => RWST r w s m a -> r -> s -> m (a, w)
+evalRWST :: (Monad m, Monoid w) => RWSTCPS r w s m a -> r -> s -> m (a, w)
 evalRWST m r s = do
   bound1 <- runRWST m r s
   let (a, _, w) = bound1
@@ -129,7 +133,7 @@ evalRWST m r s = do
 
 -- | Evaluate a computation with the given initial state and environment,
 -- returning the final state and output, discarding the final value.
-execRWST :: (Monad m, Monoid w) => RWST r w s m a -> r -> s -> m (s, w)
+execRWST :: (Monad m, Monoid w) => RWSTCPS r w s m a -> r -> s -> m (s, w)
 execRWST m r s = do
   bound2 <- runRWST m r s
   let (_, s', w) = bound2
@@ -138,8 +142,8 @@ execRWST m r s = do
 -- | Map the inner computation using the given function.
 --
 -- * @'runRWST' ('mapRWST' f m) r s = f ('runRWST' m r s)@
-mapRWST :: (Monad n, Monoid w, Monoid w') => (m (a, s, w) -> n (b, s, w')) -> RWST r w s m a -> RWST r w' s n b
-mapRWST f m = RWST $ (\r s w ->
+mapRWST :: (Monad n, Monoid w, Monoid w') => (m (a, s, w) -> n (b, s, w')) -> RWSTCPS r w s m a -> RWSTCPS r w' s n b
+mapRWST f m = RWSTCPS $ (\r s w ->
   do
     bound3 <- f (runRWST m r s)
     let (a, s', w') = bound3
@@ -149,25 +153,25 @@ mapRWST f m = RWST $ (\r s w ->
 -- and state modified by applying @f@.
 --
 -- * @'runRWST' ('withRWST' f m) r s = 'uncurry' ('runRWST' m) (f r s)@
-withRWST :: (r' -> s -> (r, s)) -> RWST r w s m a -> RWST r' w s m a
-withRWST f m = RWST $ (\r s -> uncurry (unRWST m) (f r s))
+withRWST :: (r' -> s -> (r, s)) -> RWSTCPS r w s m a -> RWSTCPS r' w s m a
+withRWST f m = RWSTCPS $ (\r s -> uncurry (unRWST m) (f r s))
 
-instance Functor m => Functor (RWST r w s m) where
-  map f m = RWST $ (\r s w ->
+instance Functor m => Functor (RWSTCPS r w s m) where
+  map f m = RWSTCPS $ (\r s w ->
     (map (\__lam1 ->
       case __lam1 of
         (a, s', w') -> (f a, s', w')) $ unRWST m r s w))
 
-instance Monad m => Applicative (RWST r w s m) where
-  pure a = RWST $ (\_ s w -> pure (a, s, w))
-  (<*>) (RWST mf) (RWST mx) = RWST $ (\r s w ->
+instance Monad m => Applicative (RWSTCPS r w s m) where
+  pure a = RWSTCPS $ (\_ s w -> pure (a, s, w))
+  (<*>) (RWSTCPS mf) (RWSTCPS mx) = RWSTCPS $ (\r s w ->
     do
       bound4 <- mf r s w
       let (f, s', w') = bound4
       bound5 <- mx r s' w'
       let (x, s'', w'') = bound5
       pure (f x, s'', w''))
-  liftA2 f (RWST mx) (RWST my) = RWST $ (\r s w ->
+  liftA2 f (RWSTCPS mx) (RWSTCPS my) = RWSTCPS $ (\r s w ->
     do
       bound6 <- mx r s w
       let (x, s', w') = bound6
@@ -175,69 +179,69 @@ instance Monad m => Applicative (RWST r w s m) where
       let (y, s'', w'') = bound7
       pure (f x y, s'', w''))
 
-instance (Alternative m, Monad m) => Alternative (RWST r w s m) where
-  empty = RWST $ (\_ _ _ -> empty)
-  (<|>) (RWST m) (RWST n) = RWST $ (\r s w -> m r s w <|> n r s w)
+instance (Alternative m, Monad m) => Alternative (RWSTCPS r w s m) where
+  empty = RWSTCPS $ (\_ _ _ -> empty)
+  (<|>) (RWSTCPS m) (RWSTCPS n) = RWSTCPS $ (\r s w -> m r s w <|> n r s w)
 
-instance Monad m => Monad (RWST r w s m) where
-  (>>=) m k = RWST $ (\r s w ->
+instance Monad m => Monad (RWSTCPS r w s m) where
+  (>>=) m k = RWSTCPS $ (\r s w ->
     do
       bound8 <- unRWST m r s w
       let (a, s', w') = bound8
       unRWST (k a) r s' w')
 
-instance MonadFail m => MonadFail (RWST r w s m) where
-  fail msg = RWST $ (\_ _ _ -> fail msg)
+instance MonadFail m => MonadFail (RWSTCPS r w s m) where
+  fail msg = RWSTCPS $ (\_ _ _ -> fail msg)
 
-instance MonadPlus m => MonadPlus (RWST r w s m) where
-  mzero = RWST $ (\_ _ _ -> mzero)
-  mplus (RWST m) (RWST n) = RWST $ (\r s w -> mplus (m r s w) (n r s w))
+instance MonadPlus m => MonadPlus (RWSTCPS r w s m) where
+  mzero = RWSTCPS $ (\_ _ _ -> mzero)
+  mplus (RWSTCPS m) (RWSTCPS n) = RWSTCPS $ (\r s w -> mplus (m r s w) (n r s w))
 
-instance MonadFix m => MonadFix (RWST r w s m) where
-  mfix f = RWST $ (\r s w ->
+instance MonadFix m => MonadFix (RWSTCPS r w s m) where
+  mfix f = RWSTCPS $ (\r s w ->
     mfix $ (\__lam2 ->
       case __lam2 of
         (a, _, _) -> unRWST (f a) r s w))
 
-instance MonadTrans (RWST r w s) where
-  lift m = RWST $ (\_ s w ->
+instance MonadTrans (RWSTCPS r w s) where
+  lift m = RWSTCPS $ (\_ s w ->
     do
       a <- m
       pure (a, s, w))
 
 -- | Constructor for computations in the reader monad (equivalent to 'asks').
-reader :: Monad m => (r -> a) -> RWST r w s m a
+reader :: Monad m => (r -> a) -> RWSTCPS r w s m a
 reader = asks
 
 -- | Fetch the value of the environment.
-ask :: Monad m => RWST r w s m r
+ask :: Monad m => RWSTCPS r w s m r
 ask = asks id
 
 -- | Execute a computation in a modified environment
 --
 -- * @'runRWST' ('local' f m) r s = 'runRWST' m (f r) s@
-local :: (r -> r) -> RWST r w s m a -> RWST r w s m a
-local f m = RWST $ (\r s w -> unRWST m (f r) s w)
+local :: (r -> r) -> RWSTCPS r w s m a -> RWSTCPS r w s m a
+local f m = RWSTCPS $ (\r s w -> unRWST m (f r) s w)
 
 -- | Retrieve a function of the current environment.
 --
 -- * @'asks' f = 'liftM' f 'ask'@
-asks :: Monad m => (r -> a) -> RWST r w s m a
-asks f = RWST $ (\r s w -> pure (f r, s, w))
+asks :: Monad m => (r -> a) -> RWSTCPS r w s m a
+asks f = RWSTCPS $ (\r s w -> pure (f r, s, w))
 
 -- | Construct a writer computation from a (result, output) pair.
-writer :: (Monoid w, Monad m) => (a, w) -> RWST r w s m a
-writer (a, w') = RWST $ (\_ s w -> pure (a, s, w <> w'))
+writer :: (Monoid w, Monad m) => (a, w) -> RWSTCPS r w s m a
+writer (a, w') = RWSTCPS $ (\_ s w -> pure (a, s, w <> w'))
 
 -- | @'tell' w@ is an action that produces the output @w@.
-tell :: (Monoid w, Monad m) => w -> RWST r w s m ()
+tell :: (Monoid w, Monad m) => w -> RWSTCPS r w s m ()
 tell w' = writer ((), w')
 
 -- | @'listen' m@ is an action that executes the action @m@ and adds its
 -- output to the value of the computation.
 --
 -- * @'runRWST' ('listen' m) r s = 'liftM' (\\ (a, w) -> ((a, w), w)) ('runRWST' m r s)@
-listen :: (Monoid w, Monad m) => RWST r w s m a -> RWST r w s m (a, w)
+listen :: (Monoid w, Monad m) => RWSTCPS r w s m a -> RWSTCPS r w s m (a, w)
 listen = listens id
 
 -- | @'listens' f m@ is an action that executes the action @m@ and adds
@@ -246,8 +250,8 @@ listen = listens id
 -- * @'listens' f m = 'liftM' (id *** f) ('listen' m)@
 --
 -- * @'runRWST' ('listens' f m) r s = 'liftM' (\\ (a, w) -> ((a, f w), w)) ('runRWST' m r s)@
-listens :: (Monoid w, Monad m) => (w -> b) -> RWST r w s m a -> RWST r w s m (a, b)
-listens f m = RWST $ (\r s w ->
+listens :: (Monoid w, Monad m) => (w -> b) -> RWSTCPS r w s m a -> RWSTCPS r w s m (a, b)
+listens f m = RWSTCPS $ (\r s w ->
   do
     bound9 <- runRWST m r s
     let (a, s', w') = bound9
@@ -258,8 +262,8 @@ listens f m = RWST $ (\r s w ->
 -- to the output.
 --
 -- * @'runRWST' ('pass' m) r s = 'liftM' (\\ ((a, f), w) -> (a, f w)) ('runRWST' m r s)@
-pass :: (Monoid w, Monoid w', Monad m) => RWST r w s m (a, w -> w') -> RWST r w' s m a
-pass m = RWST $ (\r s w ->
+pass :: (Monoid w, Monoid w', Monad m) => RWSTCPS r w s m (a, w -> w') -> RWSTCPS r w' s m a
+pass m = RWSTCPS $ (\r s w ->
   do
     bound10 <- runRWST m r s
     let ((a, f), s', w') = bound10
@@ -272,58 +276,58 @@ pass m = RWST $ (\r s w ->
 -- * @'censor' f m = 'pass' ('liftM' (\\ x -> (x,f)) m)@
 --
 -- * @'runRWST' ('censor' f m) r s = 'liftM' (\\ (a, w) -> (a, f w)) ('runRWST' m r s)@
-censor :: (Monoid w, Monad m) => (w -> w) -> RWST r w s m a -> RWST r w s m a
-censor f m = RWST $ (\r s w ->
+censor :: (Monoid w, Monad m) => (w -> w) -> RWSTCPS r w s m a -> RWSTCPS r w s m a
+censor f m = RWSTCPS $ (\r s w ->
   do
     bound11 <- runRWST m r s
     let (a, s', w') = bound11
     pure (a, s', w <> f w'))
 
 -- | Construct a state monad computation from a state transformer function.
-state :: Monad m => (s -> (a, s)) -> RWST r w s m a
-state f = RWST $ (\_ s w ->
+state :: Monad m => (s -> (a, s)) -> RWSTCPS r w s m a
+state f = RWSTCPS $ (\_ s w ->
   case f s of
     (a, s') -> pure (a, s', w))
 
 -- | Fetch the current value of the state within the monad.
-get :: Monad m => RWST r w s m s
+get :: Monad m => RWSTCPS r w s m s
 get = gets id
 
 -- | @'put' s@ sets the state within the monad to @s@.
-put :: Monad m => s -> RWST r w s m ()
-put s = RWST $ (\_ _ w -> pure ((), s, w))
+put :: Monad m => s -> RWSTCPS r w s m ()
+put s = RWSTCPS $ (\_ _ w -> pure ((), s, w))
 
 -- | @'modify' f@ is an action that updates the state to the result of
 -- applying @f@ to the current state.
 --
 -- * @'modify' f = 'get' >>= ('put' . f)@
-modify :: Monad m => (s -> s) -> RWST r w s m ()
-modify f = RWST $ (\_ s w -> pure ((), f s, w))
+modify :: Monad m => (s -> s) -> RWSTCPS r w s m ()
+modify f = RWSTCPS $ (\_ s w -> pure ((), f s, w))
 
 -- | Get a specific component of the state, using a projection function
 -- supplied.
 --
 -- * @'gets' f = 'liftM' f 'get'@
-gets :: Monad m => (s -> a) -> RWST r w s m a
-gets f = RWST $ (\_ s w -> pure (f s, s, w))
+gets :: Monad m => (s -> a) -> RWSTCPS r w s m a
+gets f = RWSTCPS $ (\_ s w -> pure (f s, s, w))
 
 -- | Uniform lifting of a @callCC@ operation to the new monad.
 -- This version rolls back to the original state on entering the
 -- continuation.
-liftCallCC :: CallCC m (a, s, w) (b, s, w) -> CallCC (RWST r w s m) a b
+liftCallCC :: CallCC m (a, s, w) (b, s, w) -> CallCC (RWSTCPS r w s m) a b
 liftCallCC callCC f =
-  RWST $ (\r s w -> callCC $ (\c -> unRWST (f (\a -> RWST $ (\_ _ _ -> c (a, s, w)))) r s w))
+  RWSTCPS $ (\r s w -> callCC $ (\c -> unRWST (f (\a -> RWSTCPS $ (\_ _ _ -> c (a, s, w)))) r s w))
 
 -- | In-situ lifting of a @callCC@ operation to the new monad.
 -- This version uses the current state on entering the continuation.
-liftCallCC' :: CallCC m (a, s, w) (b, s, w) -> CallCC (RWST r w s m) a b
+liftCallCC' :: CallCC m (a, s, w) (b, s, w) -> CallCC (RWSTCPS r w s m) a b
 liftCallCC' callCC f =
-  RWST $ (\r s w -> callCC $ (\c -> unRWST (f (\a -> RWST $ (\_ s' _ -> c (a, s', w)))) r s w))
+  RWSTCPS $ (\r s w -> callCC $ (\c -> unRWST (f (\a -> RWSTCPS $ (\_ s' _ -> c (a, s', w)))) r s w))
 
 -- | Lift a @catchE@ operation to the new monad.
 -- The uniformity property (see "Control.Monad.Signatures") implies that
 -- the lifted @catchE@ discards any output or changes to the state from
 -- the body on entering the handler.
-liftCatch :: Catch e m (a, s, w) -> Catch e (RWST r w s m) a
+liftCatch :: Catch e m (a, s, w) -> Catch e (RWSTCPS r w s m) a
 liftCatch catchE m h =
-  RWST $ (\r s w -> catchE (unRWST m r s w) (\e -> unRWST (h e) r s w))
+  RWSTCPS $ (\r s w -> catchE (unRWST m r s w) (\e -> unRWST (h e) r s w))

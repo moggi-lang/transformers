@@ -52,5 +52,5 @@ transformer = do
   expect "execWriterT keeps the output" (show (runIdentity (execWriterT m))) "\"w\""
   let mapped = mapWriterT bumpW (writer (1 :: Int, "x"))
   expect "mapWriterT maps both parts" (show (runIdentity (runWriterT mapped))) "(2,\"x-\")"
-  let lifted = (lift (Identity (2 :: Int))) :: WriterT String Identity Int
+  let lifted = (lift (Identity (2 :: Int))) :: WriterTCPS String Identity Int
   expect "lift adds no output" (show (runIdentity (runWriterT lifted))) "(2,\"\")"

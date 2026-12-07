@@ -54,7 +54,7 @@ transformer = do
   expect "runRWST unwraps the base monad" (show (runIdentity (runRWST m 1 2))) "(3,3,\"w\")"
   expect "evalRWST drops the state" (show (runIdentity (evalRWST m 1 2))) "(3,\"w\")"
   expect "execRWST drops the value" (show (runIdentity (execRWST m 1 2))) "(3,\"w\")"
-  let lifted = (lift (Identity (5 :: Int))) :: RWST Int String Int Identity Int
+  let lifted = (lift (Identity (5 :: Int))) :: RWSTCPS Int String Int Identity Int
   expect "lift adds no output and leaves the state" (show (runIdentity (runRWST lifted 1 2)))
     "(5,2,\"\")"
   let modified = mapRWST bumpR m
