@@ -170,6 +170,9 @@ instance Monoid w => MonadTrans (WriterT w) where
     a <- m
     pure (a, mempty))
 
+instance (Monoid w, MonadIO m) => MonadIO (WriterT w m) where
+  liftIO = lift . liftIO
+
 instance (Monoid w, MonadZip m) => MonadZip (WriterT w m) where
   mzipWith f (WriterT x) (WriterT y) = WriterT $ (mzipWith (\__lam2 __lam3 ->
     case __lam2 of

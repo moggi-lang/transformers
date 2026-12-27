@@ -146,6 +146,9 @@ instance MonadFix m => MonadFix (ReaderT r m) where
 instance MonadTrans (ReaderT r) where
   lift = liftReaderT
 
+instance MonadIO m => MonadIO (ReaderT r m) where
+  liftIO = lift . liftIO
+
 instance MonadZip m => MonadZip (ReaderT r m) where
   mzipWith f (ReaderT m) (ReaderT n) = ReaderT $ (\a -> mzipWith f (m a) (n a))
 
